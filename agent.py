@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import requests
 from bs4 import BeautifulSoup
-
+import paho.mqtt.client as mqtt
 
 # Configuration
 
@@ -22,6 +22,15 @@ CHUNK_SIZE = 1200
 TOP_K = 3
 MAX_ATTEMPTS = 3
 
+MQTT_BROKER = "192.168.232.253"
+MQTT_PORT = 1883
+MQTT_TOPICS = [
+    "arduino/thermo",
+    "arduino/distance",
+    "arduino/knob",
+    "arduino/movement",
+    "arduino/buttons"
+]
 
 DOCUMENTATION = [
     # Python documentation
@@ -172,35 +181,90 @@ def retrieve(task):
     )
 
 
+# MQTT client setup
+
+def on_connect(client, userdata, flags, rc):
+    if rc == 0:
+        print("Connected to MQTT Broker")
+        for topic in MQTT_TOPICS:
+            client.subscribe(topic)
+    else:
+        print("Failed to connect, return code:", rc)
+
+def on_message(client, userdata, msg):
+    print(f"Received message on topic {msg.topic}: {msg.payload.decode()}")
+
+mqtt_client = mqtt.Client()
+mqtt_client.on_connect = on_connect
+mqtt_client.on_message = on_message
+
+
+
+
+
 # Execute a shell command
 
 def run(command):
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False
+        )
+        output = result.stdout + result.stderr
+        if output:
+            print(output)
+        return result.returncode, output
 
-    result = subprocess.run(
-        command,
-        capture_output=True,
-        text=True,
-        errors="replace"
-    )
-
-    output = result.stdout + result.stderr
-
-    print(output)
-
-    return result.returncode, output
+    except FileNotFoundError as error:
+        message = f"Command not found: {error}"
+        print(message)
+        return 1, message
 
 
-# Validate generated code
+# Validate the generated IoT project
 
 def test_project():
+
+    # Allow the first application build.
+    if not Path("app.py").is_file():
+        message = "Initial IoT application build: no app.py yet."
+        print(message)
+        return 0, message
+
+    required_files = [
+        "app.py",
+        "mqtt_service.py",
+        "sensor_store.py",
+        "templates/index.html",
+        "static/js/dashboard.js",
+        "tests/test_app.py",
+        "tests/test_mqtt.py",
+        "requirements.txt"
+    ]
+
+    missing = [
+        name for name in required_files
+        if not Path(name).is_file()
+    ]
+
+    if missing:
+        message = "Missing required files: " + ", ".join(missing)
+        print(message)
+        return 1, message
+
+    python_files = [
+        name for name in required_files
+        if name.endswith(".py")
+    ]
 
     code, output = run([
         sys.executable,
         "-m",
         "py_compile",
-        "app.py",
-        "grades.py",
-        "test_grades.py"
+        *python_files
     ])
 
     if code != 0:
@@ -224,11 +288,14 @@ def test_project():
     ])
 
 
-# Invoke Aider
+# Invoke Aider to generate the IoT application
 
 def generate_code(task):
 
-    return subprocess.run([
+    for directory in ("templates", "static/js", "tests"):
+        Path(directory).mkdir(parents=True, exist_ok=True)
+
+    command = [
         "aider",
         "--model", CODING_MODEL,
         "--edit-format", "whole",
@@ -236,13 +303,43 @@ def generate_code(task):
         "--no-analytics",
         "--no-auto-commits",
         "--no-dirty-commits",
-        "--yes-always",
-        "--read", str(CONTEXT),
-        "--read", "test_grades.py",
+        "--yes-always"
+    ]
+
+    # Read only files that already exist.
+    for filename in (
+        "rag_context.md",
+        "mqtt_service.py",
+        "sensor_store.py",
+        "tests/test_app.py",
+        "tests/test_mqtt.py"
+    ):
+        if Path(filename).is_file():
+            command.extend(["--read", filename])
+
+    command.extend([
         "--message", task,
         "app.py",
-        "grades.py"
-    ]).returncode
+        "mqtt_service.py",
+        "sensor_store.py",
+        "templates/index.html",
+        "static/js/dashboard.js",
+        "tests/test_app.py",
+        "tests/test_mqtt.py",
+        "requirements.txt"
+    ])
+
+    try:
+        result = subprocess.run(command, check=False)
+        return result.returncode
+    except FileNotFoundError:
+        print("Aider executable was not found.")
+        return 1
+
+
+
+
+
 
 
 # Main agent workflow
@@ -290,6 +387,10 @@ def main():
         + "\nUse the retrieved documentation as reference."
         + "\nPreserve existing functionality."
         + "\nDo not modify the existing tests."
+        + "\n\nMQTT Configuration:\n"
+        + f"Broker: {MQTT_BROKER}\n"
+        + f"Port: {MQTT_PORT}\n"
+        + f"Topics: {', '.join(MQTT_TOPICS)}"
     )
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -315,6 +416,10 @@ def main():
             + "\nCorrect the following errors:\n"
             + output[-4000:]
             + "\nDo not modify the existing tests."
+            + "\n\nMQTT Configuration:\n"
+            + f"Broker: {MQTT_BROKER}\n"
+            + f"Port: {MQTT_PORT}\n"
+            + f"Topics: {', '.join(MQTT_TOPICS)}"
         )
 
     else:
@@ -323,38 +428,73 @@ def main():
         print("Changes were not pushed to GitHub.")
         return
 
-    run(["git", "diff", "--", "app.py", "grades.py"])
 
-    code, changes = run([
-        "git", "status", "--porcelain"
+    # Check Git remote
+    code, remote_url = run([
+        "git", "remote", "get-url", "origin"
     ])
 
-    if code != 0 or not changes.strip():
-
-        print("No changes to publish.")
+    if code != 0 or not remote_url.strip():
+        print("No Git remote 'origin' configured.")
+        print("Changes remain local.")
         return
+
+    files = [
+        "app.py",
+        "mqtt_service.py",
+        "sensor_store.py",
+        "templates/index.html",
+        "static/js/dashboard.js",
+        "tests/test_app.py",
+        "tests/test_mqtt.py",
+        "requirements.txt"
+    ]
+
+    missing = [
+        filename for filename in files
+        if not Path(filename).is_file()
+    ]
+
+    if missing:
+        print("Missing application files:", missing)
+        return
+
+    code, output = run(["git", "add", *files])
+
+    if code != 0:
+        print("Git add failed.")
+        return
+
+    print("\nReviewing staged changes...")
+    run(["git", "--no-pager", "diff", "--cached"])
+    run(["git", "status", "--short"])
 
     answer = input(
         "\nCommit and push changes to GitHub? (y/n): "
     )
 
-    if answer.lower() != "y":
-
+    if answer.strip().lower() != "y":
+        run(["git", "reset"])
         print("Changes remain local.")
         return
 
+    code, branch = run([
+        "git", "branch", "--show-current"
+    ])
+
+    if code != 0 or not branch.strip():
+        print("Unable to determine Git branch.")
+        return
+
     commands = [
-        ["git", "add", "app.py", "grades.py"],
-        ["git", "commit", "-m", "RAG agent: " + task],
-        ["git", "push", "origin", "main"]
+        ["git", "commit", "-m", "RAG IoT agent: " + task],
+        ["git", "push", "origin", branch.strip()]
     ]
 
     for command in commands:
-
         code, output = run(command)
 
         if code != 0:
-
             print("Git operation failed.")
             return
 
