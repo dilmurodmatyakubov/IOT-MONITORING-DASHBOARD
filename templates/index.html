@@ -1,0 +1,168 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Arduino IoT Monitoring Dashboard</title>
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            padding: 24px;
+            background: #101827;
+            color: #f8fafc;
+            font-family: Arial, sans-serif;
+        }
+
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 16px;
+            margin-bottom: 28px;
+        }
+
+        h1 { margin: 0 0 8px; font-size: 28px; }
+        h2 { font-size: 18px; margin-top: 0; }
+
+        .subtitle { color: #94a3b8; }
+
+        .status {
+            padding: 10px 16px;
+            border-radius: 20px;
+            background: #334155;
+            font-weight: bold;
+        }
+
+        .online { background: #14532d; color: #86efac; }
+        .offline { background: #7f1d1d; color: #fecaca; }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+            gap: 18px;
+        }
+
+        .card {
+            background: #1e293b;
+            padding: 22px;
+            border-radius: 14px;
+            border: 1px solid #334155;
+            min-width: 0;
+        }
+
+        .value {
+            font-size: 30px;
+            font-weight: bold;
+            color: #38bdf8;
+            margin: 15px 0;
+            overflow-wrap: anywhere;
+        }
+
+        .label { color: #94a3b8; font-size: 14px; }
+
+        .chart-card {
+            grid-column: 1 / -1;
+            min-height: 300px;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 250px;
+        }
+
+        .sensor-data {
+            color: #cbd5e1;
+            font-size: 14px;
+            overflow-wrap: anywhere;
+            white-space: pre-wrap;
+        }
+
+        .empty { color: #64748b; }
+
+        footer {
+            margin-top: 28px;
+            color: #64748b;
+            font-size: 13px;
+            text-align: center;
+        }
+
+        @media (max-width: 600px) {
+            body { padding: 14px; }
+            h1 { font-size: 22px; }
+        }
+    </style>
+</head>
+
+<body>
+<header>
+    <div>
+        <h1>Arduino IoT Monitoring Dashboard</h1>
+        <div class="subtitle">Real-time sensor monitoring</div>
+    </div>
+
+    <div id="mqtt-status" class="status offline">
+        MQTT: Disconnected
+    </div>
+</header>
+
+<main>
+    <section class="grid">
+        <article class="card">
+            <h2>Temperature</h2>
+            <div id="temperature" class="value">--</div>
+            <div class="label">arduino/thermo</div>
+        </article>
+
+        <article class="card">
+            <h2>Humidity</h2>
+            <div id="humidity" class="value">--</div>
+            <div class="label">arduino/thermo</div>
+        </article>
+
+        <article class="card">
+            <h2>Distance Sensor</h2>
+            <div id="distance" class="value">--</div>
+            <div class="label">arduino/distance</div>
+        </article>
+
+        <article class="card">
+            <h2>Knob</h2>
+            <div id="knob" class="value">--</div>
+            <div id="knob-pressed" class="label">No data</div>
+        </article>
+
+        <article class="card">
+            <h2>Buttons</h2>
+            <div id="buttons" class="sensor-data">No data</div>
+        </article>
+
+        <article class="card">
+            <h2>Movement</h2>
+            <div id="movement" class="sensor-data">No data</div>
+        </article>
+
+        <article class="card chart-card">
+            <h2>Temperature and Humidity History</h2>
+            <div class="chart-container">
+                <canvas id="sensor-chart"></canvas>
+            </div>
+        </article>
+    </section>
+</main>
+
+<footer>
+    Local IoT Monitoring System | Arduino UNO R4 WiFi
+    <span id="last-update"> | Waiting for sensor data...</span>
+</footer>
+
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>
